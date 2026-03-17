@@ -23,6 +23,21 @@ def test_discover_subpage_urls():
     assert any("paper" in u for u in path_strs)
 
 
+def test_discover_subpage_urls_excludes_cv():
+    html = """
+    <html><body>
+      <a href="/publications">Publications</a>
+      <a href="/cv">CV</a>
+      <a href="/papers">Papers</a>
+    </body></html>
+    """
+    urls = discover_subpage_urls(html, "https://example.com/")
+
+    assert "https://example.com/publications" in urls
+    assert "https://example.com/papers" in urls
+    assert "https://example.com/cv" not in urls
+
+
 def test_crawl_subpages_mock():
     """Test crawl with mocked fetch - returns multiple pages."""
     pages_fetched = []

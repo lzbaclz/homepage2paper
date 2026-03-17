@@ -13,7 +13,7 @@ from homepage2paper.utils.url_tools import normalize_url
 PUBLICATION_PATH_HINTS = frozenset({
     "publication", "publications", "paper", "papers", "research", "pub",
     "publication-list", "publications.html", "pubs", "work", "works",
-    "output", "outputs", "writing", "writings", "cv", "bibliography",
+    "output", "outputs", "writing", "writings", "bibliography",
     "论文", "发表", "成果", "著作",
 })
 # Year pattern for links like /2024/, /papers/2023/

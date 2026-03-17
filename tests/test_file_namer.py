@@ -11,12 +11,14 @@ from homepage2paper.downloader.file_namer import (
 def test_slugify():
     assert slugify("Hello World") == "Hello_World"
     assert slugify("Attention Is All You Need!") == "Attention_Is_All_You_Need"
+    assert slugify("Lluís Vilanova") == "Lluis_Vilanova"
     assert slugify("a" * 100)[:80] == "a" * 80
 
 
 def test_first_author_surname():
     assert first_author_surname("John Doe") == "doe"
     assert first_author_surname("Jane Smith, Bob Lee") == "smith"
+    assert first_author_surname("Jinlei Hu , Bo Chen") == "hu"
     assert first_author_surname("") == "unknown"
 
 
@@ -25,4 +27,4 @@ def test_make_pdf_filename():
     assert fn.endswith(".pdf")
     assert "doe" in fn
     assert "2024" in fn
-    assert "My_Paper" in fn or "My" in fn
+    assert fn.startswith("My_Paper__")
