@@ -1,42 +1,46 @@
-"""HTTP client with timeout and retry."""
+from __future__ import annotations
 
 import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
+from homepage2paper.config import Config
+from homepage2paper.models import ForbiddenError, NetworkError
 from homepage2paper.utils.retry import retry_with_backoff
 
 DEFAULT_UA = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36"
 )
 
 
-def create_session(timeout: int = 30, max_retries: int = 3) -> requests.Session:
-    """Create a requests session with retry and timeout."""
-    session = requests.Session()
-    session.headers.update({"User-Agent": DEFAULT_UA})
-    retry_strategy = Retry(
-        total=max_retries,
-        backoff_factor=1,
-        status_forcelist=[500, 502, 503, 504],
-    )
-    adapter = HTTPAdapter(max_retries=retry_strategy)
-    session.mount("http://", adapter)
-    session.mount("https://", adapter)
-    return session
+class HttpClient:
+    def __init__(self, config: Config):
+        self.config = config
+        self.session = requests.Session()
+        self.session.headers.update({"User-Agent": DEFAULT_UA})
 
+    def request(self, method: str, url: str, **kwargs) -> requests.Response:
+        timeout = kwargs.pop("timeout", self.config.timeout)
 
-def fetch_url(url: str, session: requests.Session, timeout: int = 30) -> requests.Response:
-    """Fetch URL with retry on transient errors."""
-    def _get() -> requests.Response:
-        resp = session.get(url, timeout=timeout)
-        resp.raise_for_status()
-        return resp
+        def _send() -> requests.Response:
+            try:
+                resp = self.session.request(method, url, timeout=timeout, **kwargs)
+            except requests.RequestException as exc:
+                raise NetworkError(f"{method} {url} failed: {exc}") from exc
+            if resp.status_code == 403:
+                raise ForbiddenError(f"403 forbidden: {url}")
+            if resp.status_code >= 500:
+                raise NetworkError(f"{method} {url} server error: {resp.status_code}")
+            return resp
 
-    return retry_with_backoff(
-        _get,
-        max_retries=2,
-        base_delay=1.0,
-        exceptions=(requests.RequestException,),
-    )
+        return retry_with_backoff(
+            _send,
+            attempts=self.config.retries,
+            base_seconds=self.config.backoff_base,
+            retry_on=(NetworkError,),
+        )
+
+    def get(self, url: str, **kwargs) -> requests.Response:
+        return self.request("GET", url, **kwargs)
+
+    def head(self, url: str, **kwargs) -> requests.Response:
+        return self.request("HEAD", url, **kwargs)

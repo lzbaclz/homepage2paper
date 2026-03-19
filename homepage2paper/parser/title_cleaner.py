@@ -1,36 +1,25 @@
-"""Title cleaning for search query generation."""
+from __future__ import annotations
 
 import re
 
-
-# Common suffixes to strip (authors, venue, year patterns)
-NOISE_PATTERNS = [
-    r"\s*[-–—]\s*$",  # trailing dash
-    r"\s*\(\d{4}\)\s*$",  # (2024)
-    r"\s*\[\d{4}\]\s*$",  # [2024]
-    r"\s*\d{4}\s*$",  # trailing year
-    r"\s*\([^)]*\)\s*$",  # trailing parenthetical (venue, etc.)
-    r"\s*\[[^\]]*\]\s*$",  # trailing bracket
-    r"\s*[Pp]df\s*$",
-    r"\s*[Ss]lides\s*$",
-    r"\s*[Cc]ode\s*$",
-    r"\s*\[[Pp]df\]\s*$",
-    r"\s*\[[Ff]ull\s+[Tt]ext\]\s*$",
-    r"\s*\[[Dd]ownload\]\s*$",
-]
+NOISE_RE = re.compile(r"\b(pdf|slides|code|poster|supplementary|download)\b", re.I)
+YEAR_SUFFIX_RE = re.compile(r"[\(\[\-\,\s]*(19|20)\d{2}[\)\]]?\s*$")
+SPACE_RE = re.compile(r"\s+")
 
 
 def clean_title(raw: str) -> str:
-    """Clean paper title for search query."""
-    if not raw or not raw.strip():
-        return ""
-    title = raw.strip()
-    # Apply patterns repeatedly until stable
-    for _ in range(3):
-        prev = title
-        for pat in NOISE_PATTERNS:
-            title = re.sub(pat, "", title, flags=re.IGNORECASE)
-        title = title.strip()
-        if title == prev:
-            break
-    return title.strip()
+    s = raw.strip()
+    s = NOISE_RE.sub(" ", s)
+    s = YEAR_SUFFIX_RE.sub("", s)
+    s = s.strip(" -,:;|")
+    s = SPACE_RE.sub(" ", s).strip()
+    return s
+
+
+def build_query(title: str, authors_guess: str = "", year_guess: str = "") -> str:
+    parts = [f"\"{clean_title(title)}\""]
+    if authors_guess:
+        parts.append(authors_guess.split(",")[0].strip())
+    if year_guess:
+        parts.append(year_guess)
+    return " ".join([p for p in parts if p])

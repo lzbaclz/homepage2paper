@@ -1,61 +1,76 @@
-"""Data models for homepage2paper."""
+from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
 from typing import Optional
-
-
-class ResolutionMethod(str, Enum):
-    """How the PDF was resolved."""
-
-    DIRECT_HOMEPAGE = "direct_homepage"
-    SEARCH_FALLBACK = "search_fallback"
-    FAILED = "failed"
-
-
-class FailureReason(str, Enum):
-    """Categorized failure reasons."""
-
-    NETWORK = "network"
-    PARSE = "parse"
-    FORBIDDEN = "forbidden"
-    NO_RESULT = "no_result"
-    INVALID_PDF = "invalid_pdf"
-    TIMEOUT = "timeout"
-    UNKNOWN = "unknown"
 
 
 @dataclass
 class PaperCandidate:
-    """A paper entry extracted from a homepage."""
-
     title_guess: str
+    source_link: str
+    out_links: list[str]
     authors_guess: str = ""
     year_guess: str = ""
-    out_links: list[str] = field(default_factory=list)
-    out_links_with_anchors: list[tuple[str, str]] = field(default_factory=list)  # (url, anchor)
-    source_url: str = ""
+    confidence: float = 0.0
     needs_review: bool = False
+    trace_id: str = ""
 
 
 @dataclass
 class PdfCandidate:
-    """A candidate PDF URL with metadata."""
-
     url: str
-    source: str  # e.g. "direct_homepage", "search_fallback"
-    title: str = ""
-    anchor_text: str = ""
+    source: str
+    score: float = 0.0
+    validated: bool = False
 
 
 @dataclass
 class DownloadResult:
-    """Result of processing one paper."""
-
     title: str
-    source_url: str
-    resolution_method: ResolutionMethod
-    status: str  # "success" | "failed"
-    pdf_path: Optional[str] = None
-    failure_reason: Optional[FailureReason] = None
-    failure_detail: Optional[str] = None
+    source_link: str
+    resolution_method: str
+    status: str
+    output_path: str = ""
+    file_sha256: str = ""
+    failure_reason: str = ""
+    error_type: str = ""
+    trace_id: str = ""
+    extra: dict = field(default_factory=dict)
+
+
+class Homepage2PaperError(Exception):
+    """Base exception."""
+
+
+class NetworkError(Homepage2PaperError):
+    pass
+
+
+class ParseError(Homepage2PaperError):
+    pass
+
+
+class ForbiddenError(Homepage2PaperError):
+    pass
+
+
+class NoResultError(Homepage2PaperError):
+    pass
+
+
+class ValidationError(Homepage2PaperError):
+    pass
+
+
+def classify_error(exc: Exception) -> tuple[str, str]:
+    if isinstance(exc, ForbiddenError):
+        return "forbidden", str(exc)
+    if isinstance(exc, NetworkError):
+        return "network", str(exc)
+    if isinstance(exc, ParseError):
+        return "parse", str(exc)
+    if isinstance(exc, NoResultError):
+        return "no_result", str(exc)
+    if isinstance(exc, ValidationError):
+        return "validation", str(exc)
+    return "unknown", str(exc)

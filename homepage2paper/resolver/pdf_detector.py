@@ -1,57 +1,29 @@
-"""PDF link detection and validation."""
+from __future__ import annotations
 
-import requests
 from urllib.parse import urlparse
 
-from homepage2paper.models import PdfCandidate
-
-PDF_EXT = (".pdf",)
-PDF_HINTS = ("pdf", "full text", "download", "fulltext")
+from homepage2paper.fetcher.http_client import HttpClient
 
 
-def is_likely_pdf_url(url: str, anchor_text: str = "") -> bool:
-    """Check if URL or anchor suggests PDF."""
-    if not url:
-        return False
-    url_lower = url.lower()
-    anchor_lower = anchor_text.lower()
-    if any(url_lower.endswith(ext) for ext in PDF_EXT):
+def looks_like_pdf_url(url: str, anchor_text: str = "") -> bool:
+    parsed = urlparse(url.lower())
+    if parsed.path.endswith(".pdf"):
         return True
-    if any(h in url_lower for h in PDF_HINTS):
+    text = anchor_text.lower()
+    return any(k in text for k in ("pdf", "full text", "download"))
+
+
+def is_pdf_response(content_type: str, first_bytes: bytes) -> bool:
+    if "application/pdf" in (content_type or "").lower():
         return True
-    if any(h in anchor_lower for h in PDF_HINTS):
+    return first_bytes.startswith(b"%PDF-")
+
+
+def validate_pdf_url(client: HttpClient, url: str) -> bool:
+    head = client.head(url, allow_redirects=True)
+    ctype = head.headers.get("Content-Type", "")
+    if "application/pdf" in ctype.lower():
         return True
-    return False
-
-
-def verify_pdf_url(url: str, session: requests.Session, timeout: int = 15) -> bool:
-    """Verify URL returns valid PDF (Content-Type or %PDF- prefix)."""
-    try:
-        resp = session.head(url, timeout=timeout, allow_redirects=True)
-        ct = resp.headers.get("Content-Type", "").lower()
-        if "application/pdf" in ct:
-            return True
-        # Some servers don't set Content-Type on HEAD, try GET for first bytes
-        if resp.status_code == 200 and "application/pdf" not in ct:
-            resp2 = session.get(url, timeout=timeout, stream=True)
-            chunk = resp2.raw.read(8)
-            return chunk.startswith(b"%PDF-")
-        return False
-    except Exception:
-        return False
-
-
-def extract_pdf_candidates_from_links(
-    links: list[tuple[str, str]], base_url: str
-) -> list[PdfCandidate]:
-    """From (url, anchor) pairs, return PDF candidates."""
-    from homepage2paper.utils.url_tools import normalize_url
-
-    candidates = []
-    for href, anchor in links:
-        full_url = normalize_url(href, base_url)
-        if full_url and is_likely_pdf_url(full_url, anchor):
-            candidates.append(
-                PdfCandidate(url=full_url, source="direct_homepage", anchor_text=anchor)
-            )
-    return candidates
+    # Fallback to tiny GET for servers not supporting HEAD.
+    resp = client.get(url, headers={"Range": "bytes=0-7"}, stream=False, allow_redirects=True)
+    return is_pdf_response(resp.headers.get("Content-Type", ""), resp.content[:8])

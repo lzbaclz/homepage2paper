@@ -1,20 +1,17 @@
-"""HTML page fetcher."""
+from __future__ import annotations
 
-import requests
-
-from homepage2paper.fetcher.http_client import create_session, fetch_url
-
-
-def fetch_html(url: str, timeout: int = 30, max_retries: int = 3) -> str:
-    """Fetch HTML content from URL."""
-    session = create_session(timeout=timeout, max_retries=max_retries)
-    return fetch_html_with_session(url, session, timeout)
+from homepage2paper.fetcher.http_client import HttpClient
+from homepage2paper.models import NetworkError
+from homepage2paper.utils.url_tools import normalize_url
 
 
-def fetch_html_with_session(
-    url: str, session: requests.Session, timeout: int = 30
-) -> str:
-    """Fetch HTML using an existing session (for multi-page crawl)."""
-    resp = fetch_url(url, session, timeout=timeout)
-    resp.encoding = resp.apparent_encoding or "utf-8"
-    return resp.text
+class HtmlFetcher:
+    def __init__(self, client: HttpClient):
+        self.client = client
+
+    def fetch(self, url: str) -> tuple[str, str]:
+        normalized = normalize_url(url)
+        resp = self.client.get(normalized)
+        if resp.status_code >= 400:
+            raise NetworkError(f"html fetch failed: {resp.status_code} {normalized}")
+        return normalized, resp.text

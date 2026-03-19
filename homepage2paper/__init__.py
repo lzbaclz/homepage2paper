@@ -1,3 +1,4 @@
-"""homepage2paper - Extract and download paper PDFs from author homepages."""
+"""homepage2paper package."""
 
+__all__ = ["__version__"]
 __version__ = "0.1.0"

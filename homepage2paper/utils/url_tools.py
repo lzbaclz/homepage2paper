@@ -1,23 +1,25 @@
-"""URL normalization and utilities."""
+from __future__ import annotations
 
-from urllib.parse import urljoin, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
+NOISE_QUERY_KEYS = {"utm_source", "utm_medium", "utm_campaign", "ref", "source"}
 
 
-def normalize_url(url: str, base: str = "") -> str:
-    """Normalize URL: add scheme, remove fragment, resolve relative."""
-    if not url or not url.strip():
-        return ""
-    url = url.strip()
-    if base and not url.startswith(("http://", "https://")):
-        # Ensure base ends with / for correct relative resolution (e.g. files/foo.pdf)
-        base_for_join = base if base.rstrip("/").endswith((".html", ".htm", ".pdf")) else base.rstrip("/") + "/"
-        url = urljoin(base_for_join, url)
+def normalize_url(url: str) -> str:
+    if not url.startswith(("http://", "https://")):
+        url = f"https://{url}"
     parsed = urlparse(url)
-    if not parsed.scheme:
-        url = "https://" + url
-        parsed = urlparse(url)
-    # Remove fragment
-    normalized = urlunparse(
-        (parsed.scheme, parsed.netloc, parsed.path or "/", parsed.params, parsed.query, "")
+    query_pairs = [(k, v) for k, v in parse_qsl(parsed.query) if k not in NOISE_QUERY_KEYS]
+    cleaned = parsed._replace(fragment="", query=urlencode(query_pairs))
+    return urlunparse(cleaned)
+
+
+def canonicalize_url(url: str) -> str:
+    parsed = urlparse(normalize_url(url))
+    path = parsed.path or "/"
+    cleaned = parsed._replace(
+        scheme=parsed.scheme.lower(),
+        netloc=parsed.netloc.lower(),
+        path=path.rstrip("/") or "/",
     )
-    return normalized
+    return urlunparse(cleaned)

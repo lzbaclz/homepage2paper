@@ -1,27 +1,27 @@
-"""Retry with exponential backoff."""
+from __future__ import annotations
 
 import time
-from typing import Callable, TypeVar
+from collections.abc import Callable
+from typing import TypeVar
 
 T = TypeVar("T")
 
 
 def retry_with_backoff(
     fn: Callable[[], T],
-    max_retries: int = 3,
-    base_delay: float = 1.0,
-    max_delay: float = 60.0,
-    exceptions: tuple = (Exception,),
+    attempts: int,
+    base_seconds: float,
+    retry_on: tuple[type[BaseException], ...],
 ) -> T:
-    """Execute fn with exponential backoff on failure."""
-    last_exc = None
-    for attempt in range(max_retries + 1):
+    last_exc: BaseException | None = None
+    for i in range(attempts):
         try:
             return fn()
-        except exceptions as e:
-            last_exc = e
-            if attempt == max_retries:
-                raise
-            delay = min(base_delay * (2**attempt), max_delay)
-            time.sleep(delay)
-    raise last_exc  # type: ignore
+        except retry_on as exc:
+            last_exc = exc
+            if i == attempts - 1:
+                break
+            time.sleep(base_seconds * (2**i))
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("retry_with_backoff failed without exception")

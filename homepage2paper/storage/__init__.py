@@ -1,1 +1,1 @@
-"""Storage modules."""
+"""Storage helpers."""

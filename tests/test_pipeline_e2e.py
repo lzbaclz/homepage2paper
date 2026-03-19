@@ -1,87 +1,63 @@
-"""E2E smoke test with mocked network."""
+from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch, MagicMock
-
-import pytest
-
-from homepage2paper.pipeline import run_pipeline
-from homepage2paper.config import Config
 
 
-FIXTURE_DIR = Path(__file__).parent / "fixtures"
+def _start_server(root: Path):
+    handler = partial(SimpleHTTPRequestHandler, directory=str(root))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server
 
 
-def test_e2e_mock_fetch(tmp_path):
-    """E2E: mock fetch returns fixture HTML, verify results.json and failed.json exist."""
-    html = (FIXTURE_DIR / "sample_homepage.html").read_text()
+def test_cli_e2e_smoke(tmp_path: Path):
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "index.html").write_text(
+        """
+        <html><body>
+          <ul>
+            <li><strong>Smoke Test Paper</strong> <a href="/files/smoke.pdf">PDF</a> 2024</li>
+          </ul>
+        </body></html>
+        """,
+        encoding="utf-8",
+    )
+    files_dir = site / "files"
+    files_dir.mkdir()
+    (files_dir / "smoke.pdf").write_bytes(b"%PDF-1.7\n" + (b"x" * 100))
 
-    config = Config(timeout=30, max_retries=2, follow_sub_pages=False)
-    with patch("homepage2paper.pipeline.parse_homepage") as mock_parse:
-        from homepage2paper.parser.publication_extractor import extract_publications
-        mock_parse.return_value = (html, extract_publications(html, "https://example.com/"))
-
-        # Mock verify_pdf_url and download to avoid real network
-        with patch("homepage2paper.pipeline.verify_pdf_url", return_value=False):
-            results = run_pipeline("https://example.com/", tmp_path, config)
-
-    assert (tmp_path / "results.json").exists()
-    assert (tmp_path / "failed.json").exists()
-    data = json.loads((tmp_path / "results.json").read_text())
-    assert len(data) >= 2
-    for r in data:
-        assert "title" in r
-        assert "source_url" in r
-        assert "resolution_method" in r
-        assert "status" in r
-        if r["status"] == "failed":
-            assert "failure_reason" in r or "failure_detail" in r
-
-
-def test_e2e_search_fallback_mock(tmp_path):
-    """E2E: no direct PDF, mock search returns PDF, verify search_fallback."""
-    html = (FIXTURE_DIR / "sample_homepage.html").read_text()
-    config = Config(timeout=30, max_retries=2, search_api_key="fake-key-for-test", follow_sub_pages=False)
-
-    with patch("homepage2paper.pipeline.parse_homepage") as mock_parse:
-        from homepage2paper.parser.publication_extractor import extract_publications
-        mock_parse.return_value = (html, extract_publications(html, "https://example.com/"))
-
-        # No direct PDF, mock search resolution to avoid real Bing API
-        with patch("homepage2paper.pipeline.verify_pdf_url", return_value=False):
-            with patch("homepage2paper.pipeline.resolve_via_search") as mock_resolve:
-                from homepage2paper.models import PdfCandidate
-                mock_resolve.return_value = [
-                    PdfCandidate(url="https://example.com/fallback.pdf", source="search_fallback", title="Paper")
-                ]
-                with patch("homepage2paper.downloader.pdf_downloader.download_pdf") as mock_dl:
-                    mock_dl.return_value = tmp_path / "test.pdf"
-                    run_pipeline("https://example.com/", tmp_path, config)
-
-    data = json.loads((tmp_path / "results.json").read_text())
-    methods = [r["resolution_method"] for r in data]
-    assert "search_fallback" in methods or "direct_homepage" in methods or "failed" in methods
-
-
-def test_e2e_subpage_crawl_mock(tmp_path):
-    """E2E: sub-page crawl aggregates publications from multiple pages."""
-    main_html = (FIXTURE_DIR / "homepage_with_subpages.html").read_text()
-    sub_html = (FIXTURE_DIR / "publications_subpage.html").read_text()
-
-    config = Config(timeout=30, max_retries=2, follow_sub_pages=True, max_sub_pages=5)
-
-    with patch("homepage2paper.pipeline.parse_homepage_with_subpages") as mock_multi:
-        from homepage2paper.parser.publication_extractor import extract_publications
-        # Simulate multi-page result: main + subpage
-        candidates = extract_publications(main_html, "https://example.com/")
-        candidates += extract_publications(sub_html, "https://example.com/publications")
-        mock_multi.return_value = candidates
-
-        with patch("homepage2paper.pipeline.verify_pdf_url", return_value=False):
-            run_pipeline("https://example.com/", tmp_path, config)
-
-    data = json.loads((tmp_path / "results.json").read_text())
-    assert len(data) >= 2
-    titles = [r["title"] for r in data]
-    assert any("Main Page" in t or "Subpage" in t for t in titles)
+    server = _start_server(site)
+    port = server.server_address[1]
+    try:
+        out = tmp_path / "out"
+        env = os.environ.copy()
+        env["H2P_TIMEOUT"] = "5"
+        env["H2P_CONCURRENCY"] = "1"
+        env["H2P_MIN_PDF_BYTES"] = "16"
+        cmd = [
+            sys.executable,
+            "-m",
+            "homepage2paper.cli",
+            "run",
+            "--url",
+            f"http://127.0.0.1:{port}/index.html",
+            "--out",
+            str(out),
+        ]
+        proc = subprocess.run(cmd, cwd=str(Path(__file__).resolve().parents[1]), env=env, capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+        summary = json.loads(proc.stdout.strip().splitlines()[-1])
+        assert summary["success"] == 1
+        assert (out / "results.json").exists()
+        assert (out / "failed.json").exists()
+    finally:
+        server.shutdown()

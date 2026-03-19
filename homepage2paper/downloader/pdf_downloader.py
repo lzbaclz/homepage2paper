@@ -1,59 +1,53 @@
-"""PDF downloader with validation."""
+from __future__ import annotations
 
+import logging
 from pathlib import Path
+from urllib.parse import urlparse
 
-import requests
+from homepage2paper.config import Config
+from homepage2paper.downloader.dedup import FileHashDeduper
+from homepage2paper.downloader.file_namer import make_filename
+from homepage2paper.fetcher.http_client import HttpClient
+from homepage2paper.models import ValidationError
+from homepage2paper.resolver.pdf_detector import is_pdf_response
 
-from homepage2paper.fetcher.http_client import create_session, fetch_url
-from homepage2paper.downloader.file_namer import make_pdf_filename, first_author_surname
-from homepage2paper.models import PaperCandidate
-
-MIN_PDF_SIZE = 20 * 1024  # 20KB
-PDF_MAGIC = b"%PDF-"
-
-
-def is_valid_pdf_content(data: bytes) -> bool:
-    """Check if content is valid PDF."""
-    if len(data) < 8:
-        return False
-    return data.startswith(PDF_MAGIC)
+logger = logging.getLogger(__name__)
 
 
-def download_pdf(
-    url: str,
-    out_dir: Path,
-    paper: PaperCandidate,
-    session: requests.Session,
-    timeout: int = 60,
-    min_size: int = MIN_PDF_SIZE,
-) -> Path | None:
-    """Download PDF to out_dir, return path or None on failure."""
-    try:
-        resp = session.get(url, timeout=timeout, stream=True)
-        resp.raise_for_status()
-        data = resp.content
-        if len(data) < min_size:
-            return None
-        if not is_valid_pdf_content(data):
-            return None
+class PdfDownloader:
+    def __init__(self, client: HttpClient, config: Config, hash_deduper: FileHashDeduper):
+        self.client = client
+        self.config = config
+        self.hash_deduper = hash_deduper
 
-        author = first_author_surname(paper.authors_guess)
-        filename = make_pdf_filename(
-            paper.title_guess,
-            paper.authors_guess,
-            paper.year_guess,
-            author,
-        )
+    def download(
+        self,
+        pdf_url: str,
+        out_root: Path,
+        domain: str,
+        title: str,
+        authors_guess: str = "",
+        year_guess: str = "",
+        trace_id: str = "",
+    ) -> tuple[Path, str]:
+        year_dir = year_guess or "unknown"
+        out_dir = out_root / "downloads" / domain / year_dir
         out_dir.mkdir(parents=True, exist_ok=True)
-        path = out_dir / filename
-        # Avoid overwrite: add suffix if exists
-        if path.exists():
-            stem, ext = path.stem, path.suffix
-            i = 1
-            while path.exists():
-                path = out_dir / f"{stem}_{i}{ext}"
-                i += 1
-        path.write_bytes(data)
-        return path
-    except Exception:
-        return None
+        output = out_dir / make_filename(title, authors_guess, year_guess)
+        logger.info("[%s] downloading %s -> %s", trace_id, pdf_url, output)
+        resp = self.client.get(pdf_url, stream=True, allow_redirects=True)
+        content = resp.content
+        if not is_pdf_response(resp.headers.get("Content-Type", ""), content[:8]):
+            raise ValidationError(f"not a PDF payload: {pdf_url}")
+        if len(content) < self.config.min_pdf_bytes:
+            raise ValidationError(f"pdf too small: {len(content)} bytes")
+        output.write_bytes(content)
+        digest = self.hash_deduper.sha256(output)
+        if self.hash_deduper.seen_hash(digest):
+            output.unlink(missing_ok=True)
+            raise ValidationError("duplicate file hash")
+        return output, digest
+
+
+def get_domain(url: str) -> str:
+    return urlparse(url).netloc.replace(":", "_")

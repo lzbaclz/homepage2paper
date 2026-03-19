@@ -1,42 +1,37 @@
-"""CLI for homepage2paper."""
+from __future__ import annotations
 
-import typer
-from pathlib import Path
+import argparse
+import json
 
-from .config import Config
-from .pipeline import run_pipeline
-
-app = typer.Typer(help="Extract and download paper PDFs from author homepages")
-
-
-@app.command()
-def run(
-    url: str = typer.Option(..., "--url", "-u", help="Author homepage URL"),
-    out: Path = typer.Option(Path("downloads"), "--out", "-o", help="Output directory"),
-    no_sub_pages: bool = typer.Option(
-        False, "--no-sub-pages", help="Disable crawling publication sub-pages"
-    ),
-    max_sub_pages: int = typer.Option(
-        20, "--max-sub-pages", help="Max sub-pages to crawl (default 20)"
-    ),
-    max_crawl_depth: int = typer.Option(
-        2, "--max-crawl-depth", help="Max crawl depth from main page (default 2)"
-    ),
-) -> None:
-    """Fetch homepage, extract papers, download PDFs."""
-    config = Config.from_env()
-    config.follow_sub_pages = not no_sub_pages
-    config.max_sub_pages = max_sub_pages
-    config.max_crawl_depth = max_crawl_depth
-    run_pipeline(url=url, out_dir=out, config=config)
+from homepage2paper.config import Config
+from homepage2paper.pipeline import run_pipeline
+from homepage2paper.utils.logging import setup_logging
 
 
-@app.command()
-def version() -> None:
-    """Show version."""
-    from . import __version__
-    typer.echo(__version__)
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="homepage2paper")
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("run")
+    run.add_argument("--url", required=True)
+    run.add_argument("--out", required=True)
+    run.add_argument("--config", default=None)
+    run.add_argument("--timeout", type=int, default=None)
+    run.add_argument("--concurrency", type=int, default=None)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    setup_logging()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "run":
+        cfg = Config.from_sources(args.config, args.timeout, args.concurrency)
+        results = run_pipeline(args.url, args.out, cfg)
+        ok = sum(1 for r in results if r.status == "success")
+        print(json.dumps({"total": len(results), "success": ok, "failed": len(results) - ok}))
+        return 0
+    return 1
 
 
 if __name__ == "__main__":
-    app()
+    raise SystemExit(main())

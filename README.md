@@ -1,32 +1,24 @@
 # homepage2paper
 
-从作者主页或学术页面中提取论文条目，优先发现 PDF 直链并下载到本地；缺失 PDF 时，可选用 Bing 搜索做回填。
+把作者主页（或任意学术页面）里的论文 PDF 自动找出来并下载到本地。
 
-## 功能
+## 当前实现状态
 
-- 输入一个主页 URL，抽取页面中的论文候选条目
-- 优先识别主页或子页面上的 PDF 链接并下载
-- 支持同域“出版物相关子页面”自动跟进抓取
-- 对候选 PDF 做基本校验：`Content-Type` 或 PDF 文件头
-- 输出结构化结果：成功、失败、来源方式、失败原因
-- 支持 URL 去重和文件哈希去重
-- 可选使用 Bing API 做搜索回填
+- P0: 已完成（CLI、抓取、条目抽取、主页直链 PDF 命中下载、结果文件输出）
+- P1: 已完成（标题清洗、Bing provider 接口抽象、搜索回填仅对缺失 PDF 条目触发）
+- P2: 已完成（URL/文件去重、下载完整性校验、重试退避、异常分类、缓存、trace 日志）
+- P3: 未实现（批处理/断点续跑/统计报表等增强项）
 
 ## 安装
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -U pip
 pip install -e .
 ```
 
-开发测试依赖：
-
-```bash
-pip install -e ".[dev]"
-```
-
-## 快速开始
-
-基本用法：
+## CLI
 
 ```bash
 homepage2paper run --url <URL> --out <DIR>
@@ -35,143 +27,61 @@ homepage2paper run --url <URL> --out <DIR>
 示例：
 
 ```bash
-homepage2paper run --url https://www.cs.cmu.edu/~jbigham/ --out ./downloads
+homepage2paper run --url "https://example.com/~author/publications" --out ./output
 ```
 
-关闭子页面抓取：
+## 配置（ENV 或配置文件）
 
-```bash
-homepage2paper run --url https://example.com/ --out ./downloads --no-sub-pages
-```
+支持 `--config <json-file>`（可选），并可被 ENV 覆盖：
 
-限制子页面抓取范围：
+- `H2P_TIMEOUT`：请求超时秒数
+- `H2P_CONCURRENCY`：并发数
+- `H2P_SEARCH_API_KEY`：Bing Search API Key（可空）
+- `H2P_RETRIES`：重试次数
+- `H2P_BACKOFF_BASE`：指数退避基础秒数
+- `H2P_MIN_PDF_BYTES`：最小 PDF 体积阈值
+- `H2P_SEARCH_MAX_RESULTS`：单次搜索结果条数
+- `H2P_SEARCH_MAX_ATTEMPTS`：搜索回填尝试次数
 
-```bash
-homepage2paper run --url https://example.com/ --out ./downloads --max-sub-pages 30 --max-crawl-depth 3
-```
+无 API key 时，搜索 provider 自动降级为 no-op，不会崩溃；缺失 PDF 条目会进入失败输出并标注 `no_result`。
 
-## 输入与输出
+## 输出结构
 
-输入：
+运行后 `<DIR>` 下至少包含：
 
-- `--url`：作者主页或学术页面 URL
-- `--out`：输出目录
-- `--no-sub-pages`：只抓当前页面，不跟进子页面
-- `--max-sub-pages`：最多抓取多少个相关子页面
-- `--max-crawl-depth`：子页面抓取深度
+- `results.json`：全量结果
+- `failed.json`：失败结果
+- `summary.csv`：汇总表
+- `downloads/<domain>/<year-or-unknown>/*.pdf`：下载文件
+- `.cache/search/*.json`：搜索缓存
 
-输出：
-
-- `<out>/results.json`：全量结果
-- `<out>/failed.json`：失败结果
-- `<out>/<domain>/<year>/xxx.pdf`：下载的 PDF 文件
-
-`results.json` 中每条记录包含这些字段：
+每条记录包含：
 
 - `title`
-- `source_url`
-- `resolution_method`
+- `source_link`
+- `resolution_method`（`direct_homepage` / `search_fallback` / `failed`）
 - `status`
-- `pdf_path`
-- `failure_reason`
-- `failure_detail`
+- `failure_reason`（失败时）
+- 以及 `trace_id`、`file_sha256`、`output_path` 等辅助字段
 
-其中 `resolution_method` 目前可能是：
+## 处理链路
 
-- `direct_homepage`
-- `search_fallback`
-- `failed`
-
-## 配置
-
-支持的环境变量：
-
-- `HOMEPAGE2PAPER_TIMEOUT`：请求超时，默认 `30`
-- `HOMEPAGE2PAPER_MAX_RETRIES`：最大重试次数，默认 `3`
-- `HOMEPAGE2PAPER_CONCURRENCY`：预留并发参数，默认 `3`
-- `BING_SEARCH_API_KEY`：Bing 搜索 API Key
-- `HOMEPAGE2PAPER_FOLLOW_SUB_PAGES`：是否启用子页面抓取，默认 `1`
-- `HOMEPAGE2PAPER_MAX_SUB_PAGES`：最大子页面数，默认 `20`
-- `HOMEPAGE2PAPER_MAX_CRAWL_DEPTH`：最大抓取深度，默认 `2`
-
-## 实现逻辑
-
-主流程：
-
-1. 读取 CLI 参数和环境变量，生成运行配置。
-2. 抓取主页 HTML；默认会额外发现并抓取同域内和论文相关的子页面。
-3. 从 HTML 中提取论文候选条目，解析标题、年份和外链。
-4. 优先从候选条目中的链接识别 PDF，并验证是否真的是 PDF。
-5. 如果主页没有 PDF 且配置了 Bing API Key，则按标题构造搜索 query，尝试从搜索结果中回填 PDF。
-6. 下载 PDF，做大小和文件头校验，按域名和年份落盘。
-7. 输出 `results.json` 和 `failed.json`。
-
-子页面抓取的目标链接主要靠启发式判断，包括：
-
-- `publications`
-- `papers`
-- `research`
-- `pub`
-- 年份路径，如 `/2024/`
-
-## 目录结构
-
-```text
-homepage2paper/
-  homepage2paper/
-    cli.py                # CLI 入口
-    config.py             # 运行配置
-    models.py             # 数据模型
-    pipeline.py           # 主流程编排
-    fetcher/              # HTTP 抓取、子页面爬取
-    parser/               # 页面解析、论文抽取、标题清洗
-    resolver/             # PDF 检测、搜索回填
-    downloader/           # PDF 下载、命名、去重
-    storage/              # 结果文件写出
-    utils/                # 日志、URL 处理、重试
-  tests/
-    fixtures/             # HTML 测试夹具
-    test_*.py             # 单测、集成测试、mock E2E
-```
-
-## 当前状态
-
-当前仓库已经实现：
-
-- CLI 运行入口
-- 静态页面抓取
-- 启发式论文条目抽取
-- PDF 识别与下载
-- 子页面抓取
-- Bing 搜索回填接口
-- 结果写盘与基础错误分类
-- 单元测试、集成测试、mock E2E
-
-## 已知限制
-
-- 更适合静态 academic homepage；对重度 JS 渲染页面支持有限
-- 论文条目抽取是启发式规则，可能会产生噪声条目
-- 搜索回填依赖 `BING_SEARCH_API_KEY`
-- 当前没有浏览器自动化，因此无法处理必须点击按钮后才出现内容的页面
+1. 抓取输入页面（UA + timeout + retry + backoff）。
+2. 抽取 publication 条目（`li/article` 等块级候选）。
+3. 优先命中主页直链 PDF（后缀/锚文本 + HEAD/GET 校验）。
+4. 仅对缺失 PDF 条目执行搜索回填（Bing provider 接口，可扩展）。
+5. 下载并校验 PDF（`Content-Type` 或 `%PDF-` + 最小大小）。
+6. URL 去重 + 文件哈希去重。
+7. 写出结构化结果文件。
 
 ## 测试
-
-运行测试：
 
 ```bash
 pytest -q
 ```
 
-## 推送建议
+覆盖：
 
-仓库已经包含 `.gitignore`，默认会忽略本地下载结果、缓存和临时目录。首次 push 只需要提交这些核心内容：
-
-```bash
-git add .gitignore README.md pyproject.toml homepage2paper tests LICENSE
-```
-
-建议的首个提交信息：
-
-```bash
-git commit -m "Add homepage2paper CLI, crawler, parser, downloader, and tests"
-```
+- 单元：`title_cleaner`、`pdf_detector`、`file_namer`
+- 集成：HTML fixture 抽取 + mock 搜索回填
+- E2E 冒烟：CLI + 本地 mock 站点（含 PDF 下载与结果文件校验）

@@ -1,1 +1,1 @@
-"""Resolver modules."""
+"""Resolver helpers."""

@@ -1,33 +1,63 @@
-"""Configuration for homepage2paper."""
+from __future__ import annotations
 
+import json
 import os
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 
 @dataclass
 class Config:
-    """Runtime configuration."""
-
-    timeout: int = 30
-    max_retries: int = 3
-    concurrency: int = 3
-    search_api_key: Optional[str] = field(default_factory=lambda: os.environ.get("BING_SEARCH_API_KEY"))
-    min_pdf_size: int = 20 * 1024  # 20KB
-    # Sub-page crawl
-    follow_sub_pages: bool = True
-    max_sub_pages: int = 20
-    max_crawl_depth: int = 2
+    timeout: int = 15
+    concurrency: int = 4
+    retries: int = 3
+    backoff_base: float = 0.6
+    min_pdf_bytes: int = 20 * 1024
+    search_api_key: str = ""
+    search_max_results: int = 5
+    search_max_attempts: int = 2
 
     @classmethod
-    def from_env(cls) -> "Config":
-        """Load config from environment."""
-        return cls(
-            timeout=int(os.environ.get("HOMEPAGE2PAPER_TIMEOUT", "30")),
-            max_retries=int(os.environ.get("HOMEPAGE2PAPER_MAX_RETRIES", "3")),
-            concurrency=int(os.environ.get("HOMEPAGE2PAPER_CONCURRENCY", "3")),
-            search_api_key=os.environ.get("BING_SEARCH_API_KEY"),
-            follow_sub_pages=os.environ.get("HOMEPAGE2PAPER_FOLLOW_SUB_PAGES", "1").lower() in ("1", "true", "yes"),
-            max_sub_pages=int(os.environ.get("HOMEPAGE2PAPER_MAX_SUB_PAGES", "20")),
-            max_crawl_depth=int(os.environ.get("HOMEPAGE2PAPER_MAX_CRAWL_DEPTH", "2")),
+    def from_sources(
+        cls,
+        config_path: str | None = None,
+        timeout: int | None = None,
+        concurrency: int | None = None,
+    ) -> "Config":
+        cfg = cls()
+        data: dict[str, Any] = {}
+        if config_path:
+            raw = Path(config_path).read_text(encoding="utf-8")
+            data = json.loads(raw)
+        cfg.timeout = int(os.getenv("H2P_TIMEOUT", data.get("timeout", cfg.timeout)))
+        cfg.concurrency = int(
+            os.getenv("H2P_CONCURRENCY", data.get("concurrency", cfg.concurrency))
         )
+        cfg.search_api_key = os.getenv(
+            "H2P_SEARCH_API_KEY", data.get("search_api_key", cfg.search_api_key)
+        )
+        cfg.retries = int(os.getenv("H2P_RETRIES", data.get("retries", cfg.retries)))
+        cfg.backoff_base = float(
+            os.getenv("H2P_BACKOFF_BASE", data.get("backoff_base", cfg.backoff_base))
+        )
+        cfg.search_max_results = int(
+            os.getenv(
+                "H2P_SEARCH_MAX_RESULTS",
+                data.get("search_max_results", cfg.search_max_results),
+            )
+        )
+        cfg.search_max_attempts = int(
+            os.getenv(
+                "H2P_SEARCH_MAX_ATTEMPTS",
+                data.get("search_max_attempts", cfg.search_max_attempts),
+            )
+        )
+        cfg.min_pdf_bytes = int(
+            os.getenv("H2P_MIN_PDF_BYTES", data.get("min_pdf_bytes", cfg.min_pdf_bytes))
+        )
+        if timeout is not None:
+            cfg.timeout = timeout
+        if concurrency is not None:
+            cfg.concurrency = concurrency
+        return cfg

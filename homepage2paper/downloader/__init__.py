@@ -1,1 +1,1 @@
-"""Downloader modules."""
+"""Downloader helpers."""

@@ -6,6 +6,8 @@ from urllib.parse import urlparse, urlunparse
 
 from bs4 import BeautifulSoup
 
+from urllib.parse import urljoin as _urljoin
+
 from homepage2paper.utils.url_tools import normalize_url
 
 
@@ -43,7 +45,7 @@ def _is_publication_like_link(href: str, anchor: str, base_url: str) -> bool:
     """Heuristic: does this link look like a publication sub-page (HTML page to crawl)?"""
     if not href or href.startswith("#") or href.startswith("mailto:") or href.startswith("javascript:"):
         return False
-    full = normalize_url(href, base_url)
+    full = normalize_url(_urljoin(base_url, href))
     if not full:
         return False
     parsed = urlparse(full)
@@ -80,7 +82,7 @@ def discover_subpage_urls(html: str, base_url: str) -> list[str]:
         anchor = a.get_text(strip=True)
         if not _is_publication_like_link(href, anchor, base_url):
             continue
-        full = normalize_url(href, base_url)
+        full = normalize_url(_urljoin(base_url, href))
         if not full or not _same_domain(full, base_url):
             continue
         # Skip if same page (ignore trailing slash)
